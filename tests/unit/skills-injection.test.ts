@@ -81,7 +81,7 @@ test("injectSkills renders enabled tools in provider-specific shapes", async () 
     function: {
       name: "omr_skill_c2VhcmNoQDEuMC4w", // encodedName("search@1.0.0")
       description: "search the web",
-      parameters: { type: "object", properties: { query: "string" } },
+      parameters: { type: "object", properties: { query: { type: "string" } } },
     },
   });
   assert.equal(decodeSkillToolName("omr_skill_c2VhcmNoQDEuMC4w"), "search@1.0.0");
@@ -90,17 +90,60 @@ test("injectSkills renders enabled tools in provider-specific shapes", async () 
     {
       name: "omr_skill_c2VhcmNoQDEuMC4w",
       description: "search the web",
-      input_schema: { type: "object", properties: { query: "string" } },
+      input_schema: { type: "object", properties: { query: { type: "string" } } },
     },
   ]);
   assert.deepEqual(geminiTools, [
     {
       name: "omr_skill_c2VhcmNoQDEuMC4w",
       description: "search the web",
-      parameters: { type: "object", properties: { query: "string" } },
+      parameters: { type: "object", properties: { query: { type: "string" } } },
     },
   ]);
   assert.deepEqual(fallbackTools, [openaiTools[0]]);
+});
+
+// Regression: SkillsMP-installed skills store shorthand schemas like
+// { input: { content: "string" } }. Emitting `properties: { content: "string" }`
+// is not valid JSON Schema draft 2020-12 and Anthropic rejects the whole request
+// with `tools.N.custom.input_schema: JSON schema is invalid` (400).
+test("injectSkills expands shorthand property types into valid JSON Schema", async () => {
+  await skillRegistry.register({
+    name: "shorthand",
+    version: "1.0.0",
+    description: "shorthand schema",
+    schema: {
+      input: {
+        content: "string",
+        count: "number",
+        flag: "boolean",
+        nested: { type: "object", properties: { a: { type: "string" } } },
+        weird: "not-a-type",
+      },
+      output: {},
+    },
+    handler: "shorthand-handler",
+    enabled: true,
+    apiKeyId: "key-a",
+  });
+
+  const [tool] = injectSkills({ provider: "anthropic", apiKeyId: "key-a" }) as Array<{
+    input_schema: { type: string; properties: Record<string, unknown> };
+  }>;
+
+  assert.deepEqual(tool.input_schema, {
+    type: "object",
+    properties: {
+      content: { type: "string" },
+      count: { type: "number" },
+      flag: { type: "boolean" },
+      nested: { type: "object", properties: { a: { type: "string" } } },
+      weird: { type: "string", description: "not-a-type" },
+    },
+  });
+  for (const prop of Object.values(tool.input_schema.properties)) {
+    assert.equal(typeof prop, "object", "every property must be a schema object");
+  }
 });
 
 test("injectSkills includes global skills without leaking another API key's skills", async () => {
@@ -219,7 +262,7 @@ test("injectSkills auto mode matches message/context semantics and applies score
     function: {
       name: encodedName("issueSearch@1.0.0"),
       description: "search github issues and pull requests",
-      parameters: { type: "object", properties: { query: "string" } },
+      parameters: { type: "object", properties: { query: { type: "string" } } },
     },
   });
 });

@@ -56,6 +56,35 @@ export function decodeSkillToolName(toolName: string): string {
 // (input_schema) require a full object schema with a properties wrapper.
 // Normalize to { "type": "object", "properties": {...} } when the stored
 // schema is a bare property map.
+//
+// SkillsMP / marketplace skills use an even shorter form where the property
+// value is just a type name ({ "content": "string" }). A bare string is not a
+// valid subschema under JSON Schema draft 2020-12, and Anthropic rejects the
+// whole request with `tools.N.custom.input_schema: JSON schema is invalid`
+// (400), so expand each shorthand value into a proper schema object.
+const JSON_SCHEMA_TYPE_NAMES = new Set([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "object",
+  "array",
+  "null",
+]);
+
+function normalizePropertySchema(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value === "string") {
+    const typeName = value.trim().toLowerCase();
+    return JSON_SCHEMA_TYPE_NAMES.has(typeName)
+      ? { type: typeName }
+      : { type: "string", description: value };
+  }
+  return {};
+}
+
 function normalizeInputSchema(input: Record<string, unknown>): Record<string, unknown> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return input ?? {};
@@ -63,9 +92,13 @@ function normalizeInputSchema(input: Record<string, unknown>): Record<string, un
   if (typeof input.type === "string") {
     return input;
   }
+  const properties: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(input)) {
+    properties[name] = normalizePropertySchema(value);
+  }
   return {
     type: "object",
-    properties: input,
+    properties,
   };
 }
 
